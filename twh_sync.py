@@ -27,7 +27,9 @@ from pathlib import Path
 
 import httpx
 
-ROSTER_IDS = {"involvement": "57107", "adults": "46013", "scouts": "46012", "events": "53104", "attendance": "45935"}
+ROSTER_IDS = {"involvement": "57107", "adults": "46013", "scouts": "46012", "events": "53104", "attendance": "45935",
+              "planned": "59976", "drivers": "62731"}
+# Money (charges, balances, budgets) and medical / SYT compliance columns are never read.
 NAME_COLS = ["Name", "Full Name", "Scout", "Scout Name", "Adult", "Adult Name", "Participant"]
 FIRST_COLS, LAST_COLS = ["First Name", "First"], ["Last Name", "Last"]
 
@@ -185,31 +187,73 @@ def build(reports, existing, year, alias=None):
         youth[y] = alias.get(fam, fam)
     families |= set(youth.values())
 
-    # Activities + attendance.
+    # Activities + participation (who led, drove, attended or signed up). No money or medical columns.
     eh, erows = reports.get("events", ([], []))
     acts = {}
+
+    def act(d, name, **kw):
+        aid = f"{d}|{clean(name)}"
+        a = acts.setdefault(aid, {"id": aid, "year": int(d[:4]), "date": d, "name": clean(name), "type": None,
+                                  "leaders": [], "location": None, "end_date": None, "shifts": 0})
+        for k, v in kw.items():
+            if v and not a.get(k):
+                a[k] = v
+        return a
     for r in erows:
         d = iso_date(r.get("Start") or r.get("Date"))
         if not d or not r.get("Event"):
             continue
-        aid = f"{d}|{clean(r['Event'])}"
-        acts[aid] = {"id": aid, "year": int(d[:4]), "date": d, "name": clean(r["Event"]),
-                     "type": clean(r.get("Type") or r.get("Event Type")) or None, "leaders": split_leaders(r.get("Leaders"))}
+        a = act(d, r["Event"], type=clean(r.get("Type")) or None, location=clean(r.get("Location")) or None,
+                end_date=iso_date(r.get("End")))
+        a["shifts"] += 1                                  # tree lot etc.: several timed shifts on one day
+        for l in split_leaders(r.get("Leaders")):
+            if l not in a["leaders"]:
+                a["leaders"].append(l)
     ph, prows = reports.get("attendance", ([], []))
     match_adult, match_youth = make_matcher(sorted(adults_seen)), make_matcher(sorted(youth))
     att = {}
+
+    def mark(aid, raw, adult, role=None, status="attended", nights=0.0, hours=0.0):
+        who = (match_adult if adult else match_youth)(raw) or person(raw)
+        rec = att.setdefault((aid, who), {"activity_id": aid, "person_name": who, "is_adult": adult,
+                                          "nights": 0.0, "hours": 0.0, "roles": [], "status": status})
+        if role and role not in rec["roles"]:
+            rec["roles"].append(role)
+        if status == "attended":
+            rec["status"] = "attended"                    # attended beats a sign-up
+        rec["nights"] = max(rec["nights"], nights)
+        rec["hours"] = max(rec["hours"], hours)
     for r in prows:
         d = iso_date(r.get("Date") or r.get("Start"))
         if not d or not r.get("Event") or not r.get("Participant"):
             continue
-        aid = f"{d}|{clean(r['Event'])}"
-        acts.setdefault(aid, {"id": aid, "year": int(d[:4]), "date": d, "name": clean(r["Event"]),
-                              "type": clean(r.get("Event Type")) or None, "leaders": []})
+        a = act(d, r["Event"], type=clean(r.get("Event Type")) or None, location=clean(r.get("Location")) or None)
+        for l in (clean(r.get("Event Leader 1")), clean(r.get("Event Leader 2"))):
+            if l and person(l) not in a["leaders"]:
+                a["leaders"].append(person(l))
         adult = is_adult(r.get("Adult?"))
-        who = (match_adult if adult else match_youth)(r["Participant"]) or person(r["Participant"])
-        att[(aid, who)] = {"activity_id": aid, "person_name": who, "is_adult": adult,
-                           "nights": num(r.get("Camping Nights")) + num(r.get("Cabin Camping")),
-                           "hours": num(r.get("Service Hours")) + num(r.get("Conservation Hours"))}
+        mark(a["id"], r["Participant"], adult, "driver" if is_adult(r.get("Driver?")) else None, "attended",
+             num(r.get("Camping Nights")) + num(r.get("Cabin Camping")), num(r.get("Service Hours")) + num(r.get("Conservation Hours")))
+    # Future sign-ups (59976) and drivers who drove but did not attend (62731).
+    fh, frows = reports.get("planned", ([], []))
+    for r in frows:
+        d = iso_date(r.get("Date"))
+        if d and r.get("Event") and r.get("Participant"):
+            raw = r["Participant"]
+            adult = bool(match_adult(raw)) or not match_youth(raw)
+            mark(act(d, r["Event"])["id"], raw, adult, None, "planned")
+    dh, drows = reports.get("drivers", ([], []))
+    for r in drows:
+        d = iso_date(r.get("Date"))
+        if d and r.get("Event") and r.get("Driver"):
+            a = act(d, r["Event"], type=clean(r.get("Event Type")) or None, location=clean(r.get("Location")) or None)
+            mark(a["id"], r["Driver"], True, "driver", "attended")
+    # Leaders named on the event count as adults in charge of it, whether or not attendance was taken.
+    today = datetime.now().strftime("%Y-%m-%d")
+    for a in acts.values():
+        for l in a["leaders"]:
+            adult = bool(match_adult(l)) or not match_youth(l)   # a Scout can lead (e.g. SPL) - keep them youth
+            mark(a["id"], l, adult, "leader", "attended" if a["date"] <= today else "planned")
 
     # Only a full roster can say someone has left: without 46013 / 46012, nobody is marked inactive.
     full_adults, full_youth = bool(arows), bool(yrows)
@@ -222,6 +266,8 @@ def build(reports, existing, year, alias=None):
         "summary": {"families": len(families), "adults": len(adults_seen), "new_adults": len(new_adults),
                     "youth": len(youth), "new_youth": len(set(youth) - set(existing.get("youth", {}))),
                     "links": len(links), "activities": len(acts), "attendance": len(att),
+                    "led": sum("leader" in x["roles"] for x in att.values()), "drove": sum("driver" in x["roles"] for x in att.values()),
+                    "planned": sum(x["status"] == "planned" for x in att.values()),
                     "adults_gone": len(gone_adults), "youth_gone": len(gone_youth), "youth_family_conflicts": conflicts},
         "new_adult_names": sorted(new_adults), "gone_adult_names": gone_adults,   # adult names are published anyway
     }

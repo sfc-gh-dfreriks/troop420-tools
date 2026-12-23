@@ -18,7 +18,7 @@ pip install playwright && python3 -m playwright install chromium
 |---|---|
 | `twh_export.py` | Download report(s) as CSV by `Menu_Item_ID`. `--login` opens a window for you to sign in (reCAPTCHA, so always a human). Also importable: `export_reports([...])`. |
 | `twh_discover.py` | Work in progress: crawl the logged-in menus and catalog every export (labels, IDs, column names and row counts only). |
-| `twh_sync.py` | Sync families → adults → youth and activities (with attendance) into the Volunteer Points site's Supabase. You log in to TroopWebHost in the window; the script signs in to Supabase as your committee account (`--email`, password in `T420_ADMIN_PASSWORD`). People gone from TroopWebHost are marked inactive, never deleted. `--dry-run` writes nothing; `--from-dir exports` reuses saved CSVs. Tests: `python3 -m unittest test_twh_sync`. |
+| `twh_sync.py` | Sync families → adults → youth, the whole calendar and participation (leaders, drivers, attendance, sign-ups; no money or medical data) into the Volunteer Points site's Supabase. You log in to TroopWebHost in the window; the script signs in to Supabase as your committee account (`--email`, password in `T420_ADMIN_PASSWORD`). People gone from TroopWebHost are marked inactive, never deleted. `--dry-run` writes nothing; `--from-dir exports` reuses saved CSVs. Tests: `python3 -m unittest test_twh_sync`. |
 
 ```bash
 T420_ADMIN_PASSWORD=... python3 twh_sync.py --email you@example.org --dry-run
