@@ -374,8 +374,11 @@ def main(argv=None):
     try:
         url, key = site_config(a.config)
         password = os.environ.get("T420_ADMIN_PASSWORD")
+        if not password and sys.stdin.isatty():
+            import getpass                                  # typed at the prompt, never echoed or stored
+            password = getpass.getpass(f"Points-site password for {a.email}: ")
         if not password:
-            raise SyncError("Set T420_ADMIN_PASSWORD (your points-site committee password).")
+            raise SyncError("Set T420_ADMIN_PASSWORD or run in a terminal to be asked for the password.")
         db = Supa(url, key, a.email, password)           # fail fast, before the TroopWebHost login
 
         if a.from_dir:
