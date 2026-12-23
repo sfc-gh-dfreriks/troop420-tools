@@ -31,8 +31,9 @@ ROOT = "https://www.troopwebhost.org/"
 DEFAULT_TROOP = "Troop420Bothell"
 LOGIN_TIMEOUT_S = 300
 # Named report bundles. volunteer-points feeds the Troop 420 Adult Volunteer Points tracker
-# (troop420-volunteer-points): positions -> post credit, event leaders -> event-lead credit.
-PRESETS = {"volunteer-points": ["54040", "53104", "45935", "57107"]}
+# (troop420-volunteer-points): positions -> post credit, event leaders -> event-lead credit,
+# plus the Scout (46012) and Adult (46013) directories that twh_sync.py uses for the roster.
+PRESETS = {"volunteer-points": ["54040", "53104", "45935", "57107", "46012", "46013"]}
 
 
 class SessionExpired(Exception):
